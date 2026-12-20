@@ -1,34 +1,38 @@
 # OpenJob-RESTful-API-V2
-Berdasarkan feedback dari pengguna, ada beberapa fitur yang sangat diharapkan seperti fitur untuk mengupload berkas CV/Resume yang berformat PDF. Selain itu, perlu untuk meningkatkan performa RESTful API OpenJob agar meningkatkan pengalaman pengguna.
-OpenJob RESTful API V1
-Backend RESTful API untuk platform lowongan kerja OpenJob, dibangun dengan Node.js, Express.js, PostgreSQL, node-pg-migrate, Joi, dan JWT. Proyek ini merupakan submission kelas Dicoding "Belajar Back-End Pemula dengan JavaScript" / jalur Back-End Lanjut.
 
-Seluruh endpoint sudah diuji terhadap collection Postman resmi OpenJob V1:
+Backend RESTful API untuk platform lowongan kerja OpenJob, dibangun dengan Node.js, Express.js 5, PostgreSQL, node-pg-migrate, Joi, JWT, Redis (caching), RabbitMQ (message queue), Nodemailer (notifikasi email), dan Multer (upload dokumen PDF).
 
-Metrik	Hasil
-Requests	113 / 113 lulus
-Assertions	296 / 296 lulus
-Test scripts	111 / 111 lulus
-1. Teknologi
-Node.js (>= 18)
-Express.js 5
-PostgreSQL
-node-pg-migrate (migrasi database)
-Joi (validasi payload)
-jsonwebtoken (access & refresh token)
-bcrypt (hash password)
-dotenv (environment variable)
-2. Struktur Proyek
+## 1. Teknologi
+
+- Node.js (>= 18)
+- Express.js 5
+- PostgreSQL (`pg`)
+- node-pg-migrate (migrasi database)
+- Joi (validasi payload)
+- jsonwebtoken (access & refresh token)
+- bcrypt (hash password)
+- dotenv (environment variable)
+- redis (cache, TTL 3600 detik)
+- amqplib (RabbitMQ, queue `application:notifications`)
+- nodemailer (notifikasi email ke pemilik lowongan)
+- multer (upload dokumen PDF, maksimal 5 MB)
+
+## 2. Struktur Proyek
+
+```
 .
 ├── migrations/
-│   └── <timestamp>_create-tables.js
+│   ├── <timestamp>_create-tables.js
+│   └── <timestamp>_add-documents-and-job-owner.js
 ├── src/
+│   ├── consumer.js                # Consumer RabbitMQ + pengirim email
 │   ├── db.js                      # Connection pool PostgreSQL
 │   ├── server.js                  # Entry point Express + error handler global
 │   ├── middlewares/
 │   │   ├── async-handler.js
 │   │   ├── auth.js                # Verifikasi Bearer Access Token (401)
 │   │   ├── error.js               # Global error handler (termasuk kode PostgreSQL)
+│   │   ├── upload.js              # Multer upload PDF (5 MB)
 │   │   └── validate.js            # Validasi Joi (400)
 │   ├── routes/
 │   │   ├── index.js
@@ -39,41 +43,39 @@ dotenv (environment variable)
 │   │   ├── jobs.js
 │   │   ├── applications.js
 │   │   ├── bookmarks.js
-│   │   └── profile.js
+│   │   ├── profile.js
+│   │   └── documents.js
 │   ├── schemas/
-│   │   ├── user-schema.js
-│   │   ├── authentication-schema.js
-│   │   ├── company-schema.js
-│   │   ├── category-schema.js
-│   │   ├── job-schema.js
-│   │   └── application-schema.js
+│   │   └── *.js
+│   ├── services/
+│   │   ├── cache-service.js       # Redis cache (graceful fallback)
+│   │   ├── rabbitmq-service.js    # Producer RabbitMQ
+│   │   └── mail-service.js        # Nodemailer
 │   └── utils/
-│       ├── id.js                  # Generator UUID (crypto.randomUUID)
+│       ├── id.js
 │       ├── http-error.js
 │       ├── response.js
 │       └── token.js
-├── .env
+├── uploads/                       # Disimpan saat runtime (diabaikan git)
 ├── .env.example
 ├── .gitignore
-├── ERD-OpenJob-versi-1.md        # Diagram relasi (Mermaid) untuk file PNG
 ├── package.json
 └── README.md
+```
 
-3. Persyaratan
-Node.js versi 18 atau lebih baru.
-PostgreSQL yang sedang berjalan.
-4. Instalasi
-# 1. Install dependency
-npm install
+## 3. Persyaratan
 
-# 2. Salin konfigurasi environment
-#    Windows (PowerShell)
-Copy-Item .env.example .env
-#    Linux / macOS
-cp .env.example .env
+- Node.js 18 atau lebih baru.
+- PostgreSQL yang sedang berjalan.
+- Redis yang sedang berjalan (untuk caching; jika mati API tetap melayani dari database).
+- RabbitMQ yang sedang berjalan (untuk consumer notifikasi; jika mati `POST /applications` tetap sukses 201).
+- SMTP server (mis. Mailtrap) untuk pengiriman email notifikasi.
 
-Sesuaikan isi .env:
+## 4. Konfigurasi `.env`
 
+Salin `.env.example` menjadi `.env`, lalu sesuaikan nilainya:
+
+```env
 # PostgreSQL
 PGUSER=postgres
 PGPASSWORD=postgres
@@ -86,208 +88,211 @@ HOST=localhost
 PORT=3000
 
 # JWT
-ACCESS_TOKEN_KEY=super-secret-access-token-key-openjob-v1
-REFRESH_TOKEN_KEY=super-secret-refresh-token-key-openjob-v1
+ACCESS_TOKEN_KEY=ubah-access-token-key-ini
+REFRESH_TOKEN_KEY=ubah-refresh-token-key-ini
 
-Penting: PGDATABASE harus menunjuk ke database yang sudah dibuat. Jika belum ada, buat dulu:
+# Redis (caching)
+REDIS_HOST=localhost
+REDIS_PORT=6379
+# REDIS_PASSWORD=          # opsional, hanya dipakai jika diisi
 
-createdb -U postgres openjob
+# RabbitMQ (message queue)
+RABBITMQ_HOST=localhost
+RABBITMQ_PORT=5672
+RABBITMQ_USER=guest
+RABBITMQ_PASSWORD=guest
+# AMQP_URL=amqp://guest:guest@localhost:5672   # alternatif jika RABBITMQ_HOST tidak diset
 
-atau melalui psql:
+# Mail (notifikasi email)
+MAIL_HOST=sandbox.smtp.mailtrap.io
+MAIL_PORT=2525
+MAIL_USER=
+MAIL_PASSWORD=
+```
 
+Penting: `PGDATABASE` harus menunjuk ke database yang sudah dibuat, misalnya:
+
+```sql
 CREATE DATABASE openjob;
+```
 
-5. Migrasi Database
-# Membuat seluruh tabel (users, companies, categories, jobs,
-# applications, bookmarks, authentications)
+Daftar lengkap env var V2:
+
+| Variabel | Wajib | Keterangan |
+|---|---|---|
+| `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `PGHOST`, `PGPORT` | Ya | Koneksi PostgreSQL (alternatif: `DATABASE_URL`) |
+| `HOST`, `PORT` | Ya | Alamat & port HTTP server |
+| `ACCESS_TOKEN_KEY`, `REFRESH_TOKEN_KEY` | Ya | Secret JWT access & refresh token |
+| `REDIS_HOST`, `REDIS_PORT` | Ya (default `localhost` / `6379`) | Koneksi Redis |
+| `REDIS_PASSWORD` | Tidak | Password Redis, hanya dipakai jika diisi |
+| `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Ya (default port `5672`, user/password `guest`) | Koneksi RabbitMQ |
+| `AMQP_URL` | Tidak | Fallback URL AMQP bila `RABBITMQ_HOST` tidak diset |
+| `MAIL_HOST`, `MAIL_PORT` | Ya (default port `587`) | SMTP server |
+| `MAIL_USER`, `MAIL_PASSWORD` | Ya | Kredensial SMTP |
+
+## 5. Menjalankan Aplikasi
+
+```bash
+# 1. Install dependency
+npm install
+
+# 2. Siapkan .env (lihat bagian 4)
+#    Windows (PowerShell): Copy-Item .env.example .env
+#    Linux / macOS:      cp .env.example .env
+
+# 3. Jalankan migrasi database (membuat semua tabel)
 npm run migrate
 
-# Rollback satu migrasi
-npm run migrate:down
-
-# Membuat file migrasi baru
-npm run migrate:create nama-migrasi
-
-Tabel yang dibuat:
-
-Tabel	Keterangan
-users	Data user (password di-hash dengan bcrypt)
-companies	Data perusahaan
-categories	Data kategori pekerjaan
-jobs	Lowongan kerja (FK ke companies, categories)
-applications	Lamaran kerja (FK ke users, jobs, UNIQUE user_id + job_id)
-bookmarks	Bookmark lowongan (FK ke users, jobs, UNIQUE user_id + job_id)
-authentications	Refresh token yang aktif
-Diagram relasi lengkap (Mermaid + deskripsi teks) tersedia di ERD-OpenJob-versi-1.md. Kode Mermaid di file tersebut dapat dirender di https://mermaid.live lalu diekspor menjadi ERD-OpenJob-versi-1.png.
-
-6. Menjalankan Server
-npm run start:dev
-# atau
+# 4. Jalankan REST API
 npm start
 
-Server berjalan di http://localhost:3000 (sesuai .env).
+# 5. Jalankan consumer RabbitMQ (terminal terpisah)
+npm run consumer
+```
 
-Health check:
+Rollback migrasi: `npm run migrate:down`.
 
-GET http://localhost:3000/
+Server berjalan di `http://localhost:3000` (sesuai `.env`). Health check: `GET /`.
 
-7. Format Response
-Sukses
+## 6. Script NPM
 
+| Script | Perintah | Fungsi |
+|---|---|---|
+| `npm start` | `node src/server.js` | Menjalankan REST API |
+| `npm run start:dev` | `node src/server.js` | Menjalankan REST API (dev) |
+| `npm run migrate` | `node-pg-migrate up --envPath .env` | Menjalankan migrasi database |
+| `npm run migrate:up` | `node-pg-migrate up --envPath .env` | Menjalankan migrasi database |
+| `npm run migrate:down` | `node-pg-migrate down --envPath .env` | Rollback satu migrasi |
+| `npm run migrate:create` | `node-pg-migrate create --envPath .env` | Membuat file migrasi baru |
+| `npm run consumer` | `node src/consumer.js` | Menjalankan consumer RabbitMQ + email |
+
+## 7. Format Response
+
+Sukses:
+
+```json
 {
   "status": "success",
-  "message": "User berhasil ditambahkan",
-  "data": {
-    "id": "f2b0c1c4-..."
-  }
+  "message": "Operasi berhasil",
+  "data": {}
 }
+```
 
-Gagal
+Gagal:
 
+```json
 {
   "status": "failed",
   "message": "\"email\" is required"
 }
+```
 
-8. Daftar Endpoint
-Users
-Method	Endpoint	Auth	Keterangan
-POST	/users	-	Registrasi user baru
-GET	/users/:id	-	Detail user
-Body registrasi:
+## 8. Daftar Endpoint
 
-{
-  "name": "John Doe",
-  "email": "john@example.com",
-  "password": "password123",
-  "role": "user"
-}
+### Users
 
-Authentications
-Method	Endpoint	Auth	Keterangan
-POST	/authentications	-	Login, menghasilkan accessToken & refreshToken
-PUT	/authentications	-	Perbarui accessToken dari refreshToken
-DELETE	/authentications	Bearer	Logout (hapus refresh token)
-Login:
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| POST | `/users` | - | Registrasi user baru |
+| GET | `/users/:id` | - | Detail user (di-cache: `user:<id>`) |
+| PUT | `/users/:id` | Bearer | Perbarui `name`/`email` milik sendiri |
 
-{
-  "email": "john@example.com",
-  "password": "password123"
-}
+### Authentications
 
-Refresh / Logout:
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| POST | `/authentications` | - | Login, menghasilkan `accessToken` & `refreshToken` |
+| PUT | `/authentications` | - | Perbarui `accessToken` dari `refreshToken` |
+| DELETE | `/authentications` | Bearer | Logout (hapus refresh token) |
 
-{
-  "refreshToken": "<refresh token>"
-}
+### Companies
 
-Companies
-Method	Endpoint	Auth	Keterangan
-GET	/companies	-	Daftar company
-GET	/companies/:id	-	Detail company
-POST	/companies	Bearer	Tambah company
-PUT	/companies/:id	Bearer	Ubah company
-DELETE	/companies/:id	Bearer	Hapus company
-{
-  "name": "Tech Corp Indonesia",
-  "location": "Jakarta",
-  "description": "Leading technology company in Indonesia"
-}
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| GET | `/companies` | - | Daftar company |
+| GET | `/companies/:id` | - | Detail company (di-cache: `company:<id>`) |
+| POST | `/companies` | Bearer | Tambah company |
+| PUT | `/companies/:id` | Bearer | Ubah company |
+| DELETE | `/companies/:id` | Bearer | Hapus company |
 
-Categories
-Method	Endpoint	Auth	Keterangan
-GET	/categories	-	Daftar category
-GET	/categories/:id	-	Detail category
-POST	/categories	Bearer	Tambah category
-PUT	/categories/:id	Bearer	Ubah category
-DELETE	/categories/:id	Bearer	Hapus category
-{
-  "name": "Software Engineering"
-}
+### Categories
 
-Jobs
-Method	Endpoint	Auth	Keterangan
-GET	/jobs	-	Daftar job + filter ?title= & ?company-name=
-GET	/jobs/:id	-	Detail job
-GET	/jobs/company/:companyId	-	Job berdasarkan company
-GET	/jobs/category/:categoryId	-	Job berdasarkan category
-POST	/jobs	Bearer	Tambah job
-PUT	/jobs/:id	Bearer	Ubah job
-DELETE	/jobs/:id	Bearer	Hapus job
-POST	/jobs/:jobId/bookmark	Bearer	Bookmark job
-GET	/jobs/:jobId/bookmark/:id	Bearer	Detail bookmark
-DELETE	/jobs/:jobId/bookmark	Bearer	Hapus bookmark
-Pencarian:
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| GET | `/categories` | - | Daftar category |
+| GET | `/categories/:id` | - | Detail category |
+| POST | `/categories` | Bearer | Tambah category |
+| PUT | `/categories/:id` | Bearer | Ubah category |
+| DELETE | `/categories/:id` | Bearer | Hapus category |
 
-GET /jobs?title=Backend
-GET /jobs?company-name=Tech%20Corp
-GET /jobs?title=Developer&company-name=Tech
+### Jobs
 
-Pencarian menggunakan ILIKE (case-insensitive, partial match), dan setiap job menyertakan company_name.
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| GET | `/jobs` | - | Daftar job + filter `?title=` & `?company-name=` |
+| GET | `/jobs/:id` | - | Detail job |
+| GET | `/jobs/company/:companyId` | - | Job berdasarkan company |
+| GET | `/jobs/category/:categoryId` | - | Job berdasarkan category |
+| POST | `/jobs` | Bearer | Tambah job (`owner_id` diisi dari user login) |
+| PUT | `/jobs/:id` | Bearer | Ubah job |
+| DELETE | `/jobs/:id` | Bearer | Hapus job |
+| POST | `/jobs/:jobId/bookmark` | Bearer | Bookmark job |
+| GET | `/jobs/:jobId/bookmark/:id` | Bearer | Detail bookmark |
+| DELETE | `/jobs/:jobId/bookmark` | Bearer | Hapus bookmark |
 
-Body job:
+### Applications
 
-{
-  "company_id": "<uuid company>",
-  "category_id": "<uuid category>",
-  "title": "Senior Backend Developer",
-  "description": "We are looking for experienced backend developer",
-  "job_type": "full-time",
-  "experience_level": "senior",
-  "location_type": "remote",
-  "location_city": "Jakarta",
-  "salary_min": 15000000,
-  "salary_max": 25000000,
-  "is_salary_visible": true,
-  "status": "open"
-}
-
-Nilai status: open atau close.
-
-Applications
 Seluruh endpoint membutuhkan Bearer Access Token.
 
-Method	Endpoint	Keterangan
-POST	/applications	Kirim lamaran
-GET	/applications	Semua lamaran (bisa ?userId= / ?jobId=)
-GET	/applications/:id	Detail lamaran
-GET	/applications/user/:userId	Lamaran milik user
-GET	/applications/job/:jobId	Lamaran untuk job
-PUT	/applications/:id	Ubah status lamaran
-DELETE	/applications/:id	Hapus lamaran
-{
-  "user_id": "<uuid user>",
-  "job_id": "<uuid job>",
-  "status": "pending"
-}
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| POST | `/applications` | Kirim lamaran (response 201 berisi `id, user_id, job_id, status, created_at, updated_at`) |
+| GET | `/applications` | Semua lamaran (bisa `?userId=` / `?jobId=`) |
+| GET | `/applications/:id` | Detail lamaran (di-cache: `application:<id>`) |
+| GET | `/applications/user/:userId` | Lamaran milik user (di-cache: `applications:user:<userId>`) |
+| GET | `/applications/job/:jobId` | Lamaran untuk job (di-cache: `applications:job:<jobId>`) |
+| PUT | `/applications/:id` | Ubah status lamaran (hanya pemilik) |
+| DELETE | `/applications/:id` | Hapus lamaran (hanya pemilik) |
 
-Nilai status: pending, accepted, rejected. user_id harus sama dengan user pemilik access token (jika tidak: 403).
+Saat `POST /applications` berhasil, event `{ "application_id": "<id>" }` dikirim ke RabbitMQ queue `application:notifications`. Consumer (`npm run consumer`) mengambil data lamaran + pemilik lowongan dari database lalu mengirim email notifikasi ke email pemilik lowongan.
 
-Bookmarks
-Method	Endpoint	Auth	Keterangan
-GET	/bookmarks	Bearer	Semua bookmark milik user
-GET	/profile/bookmarks	Bearer	Bookmark milik user (profil)
-Profile
-Method	Endpoint	Auth	Keterangan
-GET	/profile	Bearer	Profil user yang login
-GET	/profile/applications	Bearer	Lamaran user yang login
-GET	/profile/bookmarks	Bearer	Bookmark user yang login
-9. Catatan Perilaku Penting
-Request tanpa header Authorization: Bearer <token> pada endpoint terproteksi menghasilkan 401 dengan { "status": "failed", ... }.
-Payload tidak valid menghasilkan 400 dari Joi.
-Pelanggaran constraint PostgreSQL (mis. email duplikat, UNIQUE user_id + job_id) dipetakan menjadi 400.
-ID tidak valid (mis. xxx) pada endpoint detail menghasilkan 404.
-ID tidak valid pada endpoint list/filter (/jobs/company/xxx, /jobs/category/xxx, /applications/user/xxx, /applications/job/xxx) menghasilkan 200 dengan array kosong, bukan error.
-Access token berlaku 3 jam, refresh token 7 hari.
-10. Pengujian dengan Postman
-Jalankan server: npm run start:dev.
-Import OpenJob API V1.postman_collection.json dan environment OpenJob API.postman_environment.json.
-Pastikan variable port pada environment bernilai 3000.
-Jalankan collection secara berurutan (Collection Runner) agar variable userId, companyId, jobId, dan lainnya terisi otomatis.
-11. Script NPM
-Script	Perintah	Fungsi
-npm start	node src/server.js	Menjalankan server
-npm run start:dev	node src/server.js	Menjalankan server (dev)
-npm run migrate	node-pg-migrate up --envPath .env	Migrasi database
-npm run migrate:down	node-pg-migrate down --envPath .env	Rollback
-npm run migrate:create	node-pg-migrate create --envPath .env	Buat migrasi baru
+### Bookmarks
+
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| GET | `/bookmarks` | Bearer | Bookmark milik user login (di-cache: `bookmarks:user:<userId>`) |
+| GET | `/profile/bookmarks` | Bearer | Bookmark milik user login (profil, tidak di-cache) |
+
+### Profile
+
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| GET | `/profile` | Bearer | Profil user yang login |
+| GET | `/profile/applications` | Bearer | Lamaran user yang login (15 kolom, tidak di-cache) |
+| GET | `/profile/bookmarks` | Bearer | Bookmark milik user login |
+
+### Documents (Upload & View PDF)
+
+| Method | Endpoint | Auth | Keterangan |
+|---|---|---|---|
+| POST | `/documents` | Bearer | Upload PDF (field `document`, maks 5 MB) |
+| GET | `/documents` | - | Daftar dokumen |
+| GET | `/documents/:id` | - | Tampilkan file PDF (`Content-Disposition: inline`) |
+| DELETE | `/documents/:id` | Bearer | Hapus dokumen (hanya pemilik) |
+
+## 9. Caching Redis
+
+- TTL cache: 3600 detik (1 jam).
+- Setiap endpoint yang di-cache mengembalikan header `X-Data-Source: cache` (dari Redis) atau `X-Data-Source: database` (dari PostgreSQL).
+- Response 404/error tidak pernah disimpan ke Redis.
+- Jika Redis tidak tersedia, API tetap melayani request dari database (graceful fallback).
+- Invalidasi cache dilakukan otomatis saat data terkait diubah/dihapus.
+
+## 10. Catatan Perilaku Penting
+
+- Request tanpa header `Authorization: Bearer <token>` pada endpoint terproteksi menghasilkan 401.
+- Payload tidak valid menghasilkan 400 dari Joi.
+- Pelanggaran constraint PostgreSQL (mis. email duplikat, UNIQUE `user_id` + `job_id`) dipetakan menjadi 400.
+- ID tidak valid pada endpoint detail menghasilkan 404.
+- Access token berlaku 3 jam, refresh token 7 hari.
+- Jika RabbitMQ mati, `POST /applications` tetap mengembalikan 201 (publish dilewati dengan graceful logging).

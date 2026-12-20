@@ -7,4 +7,9 @@ const userSchema = Joi.object({
   role: Joi.string().trim().min(1).max(50).default('user'),
 });
 
-module.exports = { userSchema };
+const updateUserSchema = Joi.object({
+  name: Joi.string().trim().min(1).max(255).optional(),
+  email: Joi.string().trim().email().max(320).optional(),
+}).min(1);
+
+module.exports = { userSchema, updateUserSchema };

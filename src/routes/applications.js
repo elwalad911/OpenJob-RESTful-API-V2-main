@@ -4,6 +4,8 @@ const db = require('../db');
 const asyncHandler = require('../middlewares/async-handler');
 const auth = require('../middlewares/auth');
 const validate = require('../middlewares/validate');
+const { cacheService } = require('../services/cache-service');
+const { publishApplicationCreated } = require('../services/rabbitmq-service');
 const {
   applicationSchema,
   applicationUpdateSchema,
@@ -16,13 +18,33 @@ const router = express.Router();
 
 router.use(auth);
 
+const CACHE_TTL = 3600;
+
 const firstValue = (value) => (Array.isArray(value) ? value[0] : value);
 
+const readCache = async (key) => {
+  const raw = await cacheService.get(key);
+  if (raw === null) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    return null;
+  }
+};
+
 const applicationSelect = `
-  SELECT a.*,
+  SELECT a.id,
+         a.user_id,
+         a.job_id,
+         a.status,
+         a.created_at,
+         a.updated_at,
          u.name AS user_name,
          u.email AS user_email,
          j.title AS job_title,
+         j.job_type,
          j.company_id,
          j.category_id,
          c.name AS company_name
@@ -54,13 +76,23 @@ router.post(
 
     const id = newId();
 
-    await db.query(
+    const { rows } = await db.query(
       `INSERT INTO applications (id, user_id, job_id, status)
-       VALUES ($1, $2, $3, $4)`,
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, user_id, job_id, status, created_at, updated_at`,
       [id, user_id, job_id, status]
     );
 
-    return success(res, { id }, 201, 'Lamaran berhasil dikirim');
+    await cacheService.del(
+      `applications:user:${user_id}`,
+      `applications:job:${job_id}`
+    );
+
+    // Kirim event ke RabbitMQ hanya setelah INSERT & invalidasi cache sukses.
+    // Kegagalan RabbitMQ tidak mengubah response 201 (graceful di service).
+    await publishApplicationCreated(rows[0].id);
+
+    return success(res, rows[0], 201, 'Lamaran berhasil dikirim');
   })
 );
 
@@ -101,6 +133,14 @@ router.get(
 router.get(
   '/user/:userId',
   asyncHandler(async (req, res) => {
+    const cacheKey = `applications:user:${req.params.userId}`;
+    const cached = await readCache(cacheKey);
+
+    if (cached !== null) {
+      res.set('X-Data-Source', 'cache');
+      return success(res, cached, 200, 'Daftar lamaran user');
+    }
+
     const { rows } = await db.query(
       `${applicationSelect}
        WHERE a.user_id::text = $1
@@ -108,6 +148,8 @@ router.get(
       [req.params.userId]
     );
 
+    await cacheService.set(cacheKey, { applications: rows }, CACHE_TTL);
+    res.set('X-Data-Source', 'database');
     return success(res, { applications: rows }, 200, 'Daftar lamaran user');
   })
 );
@@ -115,6 +157,14 @@ router.get(
 router.get(
   '/job/:jobId',
   asyncHandler(async (req, res) => {
+    const cacheKey = `applications:job:${req.params.jobId}`;
+    const cached = await readCache(cacheKey);
+
+    if (cached !== null) {
+      res.set('X-Data-Source', 'cache');
+      return success(res, cached, 200, 'Daftar lamaran job');
+    }
+
     const { rows } = await db.query(
       `${applicationSelect}
        WHERE a.job_id::text = $1
@@ -122,6 +172,8 @@ router.get(
       [req.params.jobId]
     );
 
+    await cacheService.set(cacheKey, { applications: rows }, CACHE_TTL);
+    res.set('X-Data-Source', 'database');
     return success(res, { applications: rows }, 200, 'Daftar lamaran job');
   })
 );
@@ -129,6 +181,14 @@ router.get(
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
+    const cacheKey = `application:${req.params.id}`;
+    const cached = await readCache(cacheKey);
+
+    if (cached !== null) {
+      res.set('X-Data-Source', 'cache');
+      return success(res, cached, 200, 'Lamaran ditemukan');
+    }
+
     const { rows } = await db.query(
       `${applicationSelect}
        WHERE a.id::text = $1`,
@@ -139,6 +199,8 @@ router.get(
       throw new HttpError(404, 'Lamaran tidak ditemukan');
     }
 
+    await cacheService.set(cacheKey, rows[0], CACHE_TTL);
+    res.set('X-Data-Source', 'database');
     return success(res, rows[0], 200, 'Lamaran ditemukan');
   })
 );
@@ -148,7 +210,7 @@ router.put(
   validate(applicationUpdateSchema),
   asyncHandler(async (req, res) => {
     const application = await db.query(
-      'SELECT id, user_id FROM applications WHERE id::text = $1',
+      'SELECT id, user_id, job_id FROM applications WHERE id::text = $1',
       [req.params.id]
     );
 
@@ -156,7 +218,9 @@ router.put(
       throw new HttpError(404, 'Lamaran tidak ditemukan');
     }
 
-    if (application.rows[0].user_id !== req.userId) {
+    const existing = application.rows[0];
+
+    if (existing.user_id !== req.userId) {
       throw new HttpError(403, 'Lamaran bukan milik Anda');
     }
 
@@ -167,6 +231,12 @@ router.put(
       [req.params.id, req.body.status, req.userId]
     );
 
+    await cacheService.del(
+      `application:${req.params.id}`,
+      `applications:user:${existing.user_id}`,
+      `applications:job:${existing.job_id}`
+    );
+
     return success(res, {}, 200, 'Status lamaran berhasil diperbarui');
   })
 );
@@ -175,7 +245,7 @@ router.delete(
   '/:id',
   asyncHandler(async (req, res) => {
     const application = await db.query(
-      'SELECT id, user_id FROM applications WHERE id::text = $1',
+      'SELECT id, user_id, job_id FROM applications WHERE id::text = $1',
       [req.params.id]
     );
 
@@ -183,13 +253,21 @@ router.delete(
       throw new HttpError(404, 'Lamaran tidak ditemukan');
     }
 
-    if (application.rows[0].user_id !== req.userId) {
+    const existing = application.rows[0];
+
+    if (existing.user_id !== req.userId) {
       throw new HttpError(403, 'Lamaran bukan milik Anda');
     }
 
     await db.query(
       'DELETE FROM applications WHERE id::text = $1 AND user_id::text = $2',
       [req.params.id, req.userId]
+    );
+
+    await cacheService.del(
+      `application:${req.params.id}`,
+      `applications:user:${existing.user_id}`,
+      `applications:job:${existing.job_id}`
     );
 
     return success(res, {}, 200, 'Lamaran berhasil dihapus');

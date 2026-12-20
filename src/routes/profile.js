@@ -32,13 +32,21 @@ router.get(
   '/applications',
   asyncHandler(async (req, res) => {
     const { rows } = await db.query(
-      `SELECT a.*,
+      `SELECT a.id,
+              a.user_id,
+              a.job_id,
+              a.status,
+              a.created_at,
+              a.updated_at,
               u.name AS user_name,
               u.email AS user_email,
               j.title AS job_title,
+              j.job_type,
+              j.location_type,
               j.company_id,
               j.category_id,
-              c.name AS company_name
+              c.name AS company_name,
+              c.location AS company_location
        FROM applications a
        JOIN users u ON u.id = a.user_id
        JOIN jobs j ON j.id = a.job_id

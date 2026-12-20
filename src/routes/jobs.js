@@ -4,6 +4,7 @@ const db = require('../db');
 const asyncHandler = require('../middlewares/async-handler');
 const auth = require('../middlewares/auth');
 const validate = require('../middlewares/validate');
+const { cacheService } = require('../services/cache-service');
 const { jobSchema } = require('../schemas/job-schema');
 const { success } = require('../utils/response');
 const HttpError = require('../utils/http-error');
@@ -34,9 +35,19 @@ const ensureRelationsExist = async (companyId, categoryId) => {
 };
 
 const jobSelect = `
-  SELECT j.*,
-         c.name AS company_name,
-         cat.name AS category_name
+  SELECT j.id,
+         j.company_id,
+         j.category_id,
+         j.title,
+         j.description,
+         j.job_type,
+         j.experience_level,
+         j.location_type,
+         j.location_city,
+         j.salary_min,
+         j.salary_max,
+         j.status,
+         c.name AS company_name
   FROM jobs j
   JOIN companies c ON c.id = j.company_id
   JOIN categories cat ON cat.id = j.category_id
@@ -128,6 +139,8 @@ router.post(
       [id, req.userId, req.params.jobId]
     );
 
+    await cacheService.del(`bookmarks:user:${req.userId}`);
+
     return success(res, { id }, 201, 'Bookmark berhasil ditambahkan');
   })
 );
@@ -172,6 +185,8 @@ router.delete(
     if (rowCount === 0) {
       throw new HttpError(404, 'Bookmark tidak ditemukan');
     }
+
+    await cacheService.del(`bookmarks:user:${req.userId}`);
 
     return success(res, {}, 200, 'Bookmark berhasil dihapus');
   })
@@ -223,12 +238,12 @@ router.post(
       `INSERT INTO jobs (
          id, company_id, category_id, title, description,
          job_type, experience_level, location_type, location_city,
-         salary_min, salary_max, is_salary_visible, status
+         salary_min, salary_max, is_salary_visible, status, owner_id
        )
        VALUES (
          $1, $2, $3, $4, $5,
          $6, $7, $8, $9,
-         $10, $11, $12, $13
+         $10, $11, $12, $13, $14
        )`,
       [
         id,
@@ -244,6 +259,7 @@ router.post(
         salary_max ?? null,
         is_salary_visible,
         status,
+        req.userId,
       ]
     );
 
