@@ -1,0 +1,27 @@
+{
+  "name": "openjob-restful-api-v1",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OpenJob RESTful API V1 - Dicoding submission",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "start:dev": "node src/server.js",
+    "migrate": "node-pg-migrate up --envPath .env",
+    "migrate:up": "node-pg-migrate up --envPath .env",
+    "migrate:down": "node-pg-migrate down --envPath .env",
+    "migrate:create": "node-pg-migrate create --envPath .env"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "dotenv": "^16.6.1",
+    "express": "^5.1.0",
+    "joi": "^17.13.3",
+    "jsonwebtoken": "^9.0.2",
+    "node-pg-migrate": "^8.0.3",
+    "pg": "^8.16.3"
+  }
+}
