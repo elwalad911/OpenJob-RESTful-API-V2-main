@@ -3,11 +3,26 @@ require('dotenv').config();
 const amqp = require('amqplib');
 
 const db = require('./db');
-const {
-  APPLICATION_QUEUE,
-  buildAmqpUrl,
-} = require('./services/rabbitmq-service');
 const { sendApplicationNotification } = require('./services/mail-service');
+
+const APPLICATION_QUEUE = 'application:notifications';
+
+/**
+ * Membangun URL AMQP dari environment variables.
+ * Prioritas: RABBITMQ_HOST (disusun dari HOST/PORT/USER/PASSWORD),
+ * fallback ke AMQP_URL atau amqp://localhost:5672.
+ */
+const buildAmqpUrl = () => {
+  if (process.env.RABBITMQ_HOST) {
+    const host = process.env.RABBITMQ_HOST;
+    const port = process.env.RABBITMQ_PORT || '5672';
+    const user = encodeURIComponent(process.env.RABBITMQ_USER || 'guest');
+    const password = encodeURIComponent(process.env.RABBITMQ_PASSWORD || 'guest');
+    return `amqp://${user}:${password}@${host}:${port}`;
+  }
+
+  return process.env.AMQP_URL || 'amqp://localhost:5672';
+};
 
 const APPLICATION_QUERY = `
   SELECT
@@ -179,4 +194,6 @@ module.exports = {
   start,
   shutdown,
   APPLICATION_QUERY,
+  APPLICATION_QUEUE,
+  buildAmqpUrl,
 };

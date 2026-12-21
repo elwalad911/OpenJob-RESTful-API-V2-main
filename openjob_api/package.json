@@ -1,8 +1,8 @@
 {
-  "name": "openjob-restful-api-v2",
+  "name": "openjob-api",
   "version": "1.0.0",
   "private": true,
-  "description": "OpenJob RESTful API V1 - Dicoding submission",
+  "description": "OpenJob RESTful API V2 - API + RabbitMQ Producer",
   "main": "src/server.js",
   "engines": {
     "node": ">=18"
@@ -13,8 +13,7 @@
     "migrate": "node-pg-migrate up --envPath .env",
     "migrate:up": "node-pg-migrate up --envPath .env",
     "migrate:down": "node-pg-migrate down --envPath .env",
-    "migrate:create": "node-pg-migrate create --envPath .env",
-    "consumer": "node src/consumer.js"
+    "migrate:create": "node-pg-migrate create --envPath .env"
   },
   "dependencies": {
     "amqplib": "^2.4.4",
@@ -25,7 +24,6 @@
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.5.0",
     "node-pg-migrate": "^8.0.3",
-    "nodemailer": "^10.6.8",
     "pg": "^8.16.3",
     "redis": "^6.4.0"
   }

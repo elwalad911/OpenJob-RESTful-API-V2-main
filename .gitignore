@@ -1,5 +1,5 @@
-node_modules/
-.env
-uploads/
+**/node_modules/
+**/.env
+openjob_api/uploads/
 *.log
 .DS_Store
